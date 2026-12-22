@@ -2,23 +2,65 @@
 
 Motore grafico 3D con motore fisico e scripting Lua, scritto in Rust.
 
-## Stack tecnico
+## Funzionalità
 
-- **Rust + Cargo** (workspace con crate dedicate)
-- **wgpu + winit** per rendering GPU e gestione finestra
-- **Lua** (via `mlua`) per gli script di sviluppo/gioco
-- Fisica a corpi rigidi con collisioni e constraints
+- **Renderer wgpu + winit**: finestra, camera orbitale, depth buffer, shader PBR (GGX) con luce direzionale, ambient, roughness e metallic per mesh
+- **Geometria**: primitive cube e UV sphere, caricamento modelli OBJ (con normalizzazione delle normali e triangolazione dei poligoni)
+- **Fisica a corpi rigidi**: forme sphere e box, gravità, integrazione semi-implicita, solver a impulsi sequenziali con attrito e restitution, manifold SAT a 15 assi con clipping della faccia incidente
+- **Joint**: spherical (point-to-point) e fixed (vincolo lineare + angolare)
+- **Scripting Lua 5.4** (via `mlua`): spawn di corpi e joint, gravità, camera, letture/scritture di stato, callback `tick(dt)` per frame
+
+## Requisiti
+
+- Rust stable con Cargo
+- GPU con supporto Vulkan, DirectX 12 o Metal
+
+## Build e test
+
+```bash
+cargo build --workspace
+cargo test --workspace
+```
+
+## Esecuzione
+
+```bash
+cargo run -p delira_app -- scripts/demo.lua
+```
+
+Il demo crea una torre di box, palline rimbalzanti, un pendolo con joint sferico e una coppia vincolata con joint fisso; la camera orbita automaticamente. Premi **Esc** per uscire.
 
 ## Struttura del workspace
 
 | Crate | Responsibility |
 | --- | --- |
-| `delira_core` | Type comuni, math, scene graph, time |
-| `delira_render` | Renderer wgpu: finestra, camera, mesh, shader, materiali |
-| `delira_physics` | Motore fisico: corpi rigidi, collisioni, constraints |
+| `delira_core` | Transform, scene graph, camera rig, fixed timestep |
+| `delira_render` | Renderer wgpu, mesh, parser OBJ, shader WGSL |
+| `delira_physics` | Corpi rigidi, collisioni, solver, joint |
 | `delira_script` | Binding Lua per le API del motore |
-| `delira_app` | Binary applicativo che integra tutti i moduli |
+| `delira_app` | Binary `delira` che integra tutti i moduli |
 
-## Stato del progetto
+## API Lua
 
-Lavoro in corso: la prima versione funzionante sarà consegnata tramite pull request.
+Tutte le funzioni stanno nella tabella globale `engine`.
+
+- `engine.spawn_body(opts) -> handle`
+  - `shape`: `"ball"` (con `radius`) oppure `"box"` (con `half_extents = {x, y, z}`)
+  - `position`, `rotation` (quaternion `{x, y, z, w}`), `lin_vel`, `ang_vel`: tabelle vettoriali
+  - `density` (default 1), `static` (default false), `restitution` (default 0), `friction` (default 0.6)
+- `engine.spawn_joint(opts)`: `type` `"spherical"` o `"fixed"`, `body1`, `body2`, `anchor1`, `anchor2` (ancore in coordinate locali)
+- `engine.set_gravity({x, y, z})`
+- `engine.get_position(handle)`, `engine.get_rotation(handle)`, `engine.get_linear_velocity(handle)`
+- `engine.set_position(handle, vec)`, `engine.set_linear_velocity(handle, vec)`, `engine.set_angular_velocity(handle, vec)`
+- `engine.set_camera({yaw, pitch, distance, target})`
+- `engine.body_count() -> integer`
+- `engine.log(message)`
+- `function tick(dt)` globale, opzionale, chiamata a ogni frame
+
+I vettori possono essere tabelle con campi `x/y/z` oppure array `{x, y, z}`.
+
+## Limitazioni note
+
+- Nessun sampling di texture: i materiali usano colore, roughness e metallic
+- Box-box: il caso edge-edge usa un contatto approssimato
+- Nessun sleeping dei corpi e rimozione dei corpi non supportata

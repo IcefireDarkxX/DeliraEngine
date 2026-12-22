@@ -1,0 +1,29 @@
+use delira_core::CameraRig;
+use delira_physics::PhysicsWorld;
+use delira_script::ScriptEngine;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+#[test]
+fn demo_script_runs_and_simulates() {
+    let world = Rc::new(RefCell::new(PhysicsWorld::new()));
+    let camera = Rc::new(RefCell::new(CameraRig::default()));
+    let engine = ScriptEngine::new(Rc::clone(&world), Rc::clone(&camera)).unwrap();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/demo.lua");
+    engine.run_file(path).unwrap();
+    assert_eq!(world.borrow().bodies().len(), 16);
+    assert_eq!(world.borrow().joints().len(), 2);
+    for _ in 0..600 {
+        world.borrow_mut().step(1.0 / 60.0);
+        engine.tick(1.0 / 60.0).unwrap();
+    }
+    assert!(camera.borrow().yaw > 0.8);
+    for body in world.borrow().bodies() {
+        assert!(
+            body.position.y > -5.0,
+            "body fell through the world: {:?}",
+            body.position
+        );
+        assert!(body.position.length() < 100.0);
+    }
+}

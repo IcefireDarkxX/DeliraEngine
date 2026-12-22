@@ -1,0 +1,89 @@
+time = 0
+last_log = 0
+
+engine.log("DeliraEngine demo start")
+engine.set_gravity({x = 0, y = -9.81, z = 0})
+engine.set_camera({yaw = 0.8, pitch = 0.35, distance = 14, target = {x = 0, y = 1.5, z = 0}})
+
+local ground = engine.spawn_body({
+    shape = "box",
+    half_extents = {x = 20, y = 0.5, z = 20},
+    position = {x = 0, y = -0.5, z = 0},
+    static = true,
+    friction = 0.9,
+})
+
+for i = 0, 4 do
+    engine.spawn_body({
+        shape = "box",
+        half_extents = {x = 0.5, y = 0.5, z = 0.5},
+        position = {x = 0, y = 0.5 + i * 1.05, z = 0},
+        friction = 0.9,
+    })
+end
+
+for i = 1, 6 do
+    engine.spawn_body({
+        shape = "ball",
+        radius = 0.4 + 0.05 * i,
+        position = {x = -4 + i * 1.4, y = 4 + i * 0.8, z = 2},
+        restitution = 0.6,
+        friction = 0.5,
+    })
+end
+
+local anchor = engine.spawn_body({
+    shape = "ball",
+    radius = 0.2,
+    position = {x = 4, y = 6, z = -2},
+    static = true,
+})
+local bob = engine.spawn_body({
+    shape = "ball",
+    radius = 0.5,
+    position = {x = 6, y = 6, z = -2},
+})
+engine.spawn_joint({
+    type = "spherical",
+    body1 = anchor,
+    body2 = bob,
+    anchor1 = {x = 0, y = 0, z = 0},
+    anchor2 = {x = -2, y = 0, z = 0},
+})
+
+local base = engine.spawn_body({
+    shape = "box",
+    half_extents = {x = 0.4, y = 0.4, z = 0.4},
+    position = {x = -5, y = 5, z = -3},
+    friction = 0.8,
+})
+local attached = engine.spawn_body({
+    shape = "box",
+    half_extents = {x = 0.3, y = 0.3, z = 0.3},
+    position = {x = -3.5, y = 5, z = -3},
+    friction = 0.8,
+})
+engine.spawn_joint({
+    type = "fixed",
+    body1 = base,
+    body2 = attached,
+    anchor1 = {x = 0, y = 0, z = 0},
+    anchor2 = {x = -1.5, y = 0, z = 0},
+})
+
+engine.log(" bodies: " .. engine.body_count())
+
+function tick(dt)
+    time = time + dt
+    engine.set_camera({
+        yaw = 0.8 + time * 0.15,
+        pitch = 0.35,
+        distance = 14,
+        target = {x = 0, y = 1.5, z = 0},
+    })
+    if time - last_log > 3 then
+        last_log = time
+        local p = engine.get_position(bob)
+        engine.log(string.format("pendulum bob: y=%.2f x=%.2f", p.y, p.x))
+    end
+end
