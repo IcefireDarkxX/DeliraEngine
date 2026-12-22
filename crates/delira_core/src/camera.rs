@@ -1,7 +1,7 @@
 use glam::{Mat4, Vec3};
 
 #[allow(non_upper_case_globals)]
-const OPENGL_TO_WGPU_MATRIX: Mat4 = Mat4::from_cols_array(&[
+pub const OPENGL_TO_WGPU_MATRIX: Mat4 = Mat4::from_cols_array(&[
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5, 1.0,
 ]);
 

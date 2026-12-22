@@ -1,5 +1,5 @@
 use delira_anim::AnimationSystem;
-use delira_core::{CameraRig, FixedStep};
+use delira_core::{CameraRig, FixedStep, ShadowQuality};
 use delira_physics::{BodyHandle, PhysicsWorld, Shape};
 use delira_ragdoll::RagdollSystem;
 use delira_render::{Mesh, MeshHandle, Renderer};
@@ -32,6 +32,7 @@ struct App {
     camera: Rc<RefCell<CameraRig>>,
     ragdolls: Rc<RefCell<RagdollSystem>>,
     anims: Rc<RefCell<AnimationSystem>>,
+    shadow_quality: Rc<RefCell<ShadowQuality>>,
     script: Option<ScriptEngine>,
     body_meshes: HashMap<BodyHandle, MeshHandle>,
     sphere_mesh: Mesh,
@@ -49,6 +50,7 @@ impl App {
             camera: Rc::new(RefCell::new(CameraRig::default())),
             ragdolls: Rc::new(RefCell::new(RagdollSystem::new())),
             anims: Rc::new(RefCell::new(AnimationSystem::new())),
+            shadow_quality: Rc::new(RefCell::new(ShadowQuality::default())),
             script: None,
             body_meshes: HashMap::new(),
             sphere_mesh: Mesh::uv_sphere(1.0, 32, 16),
@@ -119,6 +121,12 @@ impl App {
                 .borrow_mut()
                 .update(dt, &mut world, &ragdolls);
         }
+        let quality = *self.shadow_quality.borrow();
+        if let Some(renderer) = self.renderer.as_mut() {
+            if renderer.shadow_quality() != quality {
+                renderer.set_shadow_quality(quality);
+            }
+        }
         self.sync_meshes();
         let Some(renderer) = self.renderer.as_mut() else {
             return;
@@ -163,6 +171,7 @@ impl ApplicationHandler for App {
             Rc::clone(&self.camera),
             Rc::clone(&self.ragdolls),
             Rc::clone(&self.anims),
+            Rc::clone(&self.shadow_quality),
         ) {
             Ok(script) => script,
             Err(error) => {

@@ -1,5 +1,5 @@
 use delira_anim::{AnimationClip, AnimationSystem, PositionKey, RotationKey};
-use delira_core::CameraRig;
+use delira_core::{CameraRig, ShadowQuality};
 use delira_physics::{BodyHandle, BodyParams, PhysicsWorld, Shape};
 use delira_ragdoll::{BodyPart, RagdollHandle, RagdollSystem};
 use glam::{EulerRot, Quat, Vec3};
@@ -133,6 +133,7 @@ impl ScriptEngine {
         camera: Rc<RefCell<CameraRig>>,
         ragdolls: Rc<RefCell<RagdollSystem>>,
         anims: Rc<RefCell<AnimationSystem>>,
+        shadow: Rc<RefCell<ShadowQuality>>,
     ) -> mlua::Result<Self> {
         let lua = Lua::new();
         let engine = lua.create_table()?;
@@ -415,6 +416,30 @@ impl ScriptEngine {
             )?;
         }
 
+        {
+            let shadow = Rc::clone(&shadow);
+            engine.set(
+                "set_shadow_quality",
+                lua.create_function(move |_lua, name: String| {
+                    let quality = ShadowQuality::from_name(&name).ok_or_else(|| {
+                        mlua::Error::external(format!(
+                            "unknown shadow quality '{name}', expected low, medium, high or ultra"
+                        ))
+                    })?;
+                    *shadow.borrow_mut() = quality;
+                    Ok(())
+                })?,
+            )?;
+        }
+
+        {
+            let shadow = Rc::clone(&shadow);
+            engine.set(
+                "get_shadow_quality",
+                lua.create_function(move |_lua, ()| Ok(shadow.borrow().name()))?,
+            )?;
+        }
+
         engine.set(
             "log",
             lua.create_function(|_lua, message: String| {
@@ -456,7 +481,8 @@ mod tests {
         let camera = Rc::new(RefCell::new(CameraRig::default()));
         let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
         let anims = Rc::new(RefCell::new(AnimationSystem::new()));
-        let engine = ScriptEngine::new(Rc::clone(&world), Rc::clone(&camera), ragdolls, anims)
+        let shadow = Rc::new(RefCell::new(ShadowQuality::default()));
+        let engine = ScriptEngine::new(Rc::clone(&world), Rc::clone(&camera), ragdolls, anims, shadow)
             .unwrap();
         (engine, world, camera)
     }
@@ -559,11 +585,13 @@ mod tests {
         let camera = Rc::new(RefCell::new(CameraRig::default()));
         let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
         let anims = Rc::new(RefCell::new(AnimationSystem::new()));
+        let shadow = Rc::new(RefCell::new(ShadowQuality::default()));
         let engine = ScriptEngine::new(
             Rc::clone(&world),
             Rc::clone(&camera),
             Rc::clone(&ragdolls),
             Rc::clone(&anims),
+            Rc::clone(&shadow),
         )
         .unwrap();
         engine
@@ -601,11 +629,13 @@ mod tests {
         let camera = Rc::new(RefCell::new(CameraRig::default()));
         let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
         let anims = Rc::new(RefCell::new(AnimationSystem::new()));
+        let shadow = Rc::new(RefCell::new(ShadowQuality::default()));
         let engine = ScriptEngine::new(
             Rc::clone(&world),
             Rc::clone(&camera),
             Rc::clone(&ragdolls),
             Rc::clone(&anims),
+            Rc::clone(&shadow),
         )
         .unwrap();
         engine
@@ -647,5 +677,35 @@ mod tests {
         assert!(angle > 0.1, "animation not applied: angle {angle}");
         engine.run_str("engine.stop_animation(0)").unwrap();
         assert!(!anims.borrow().is_playing(RagdollHandle(0)));
+    }
+
+    #[test]
+    fn script_controls_shadow_quality() {
+        let world = Rc::new(RefCell::new(PhysicsWorld::new()));
+        let camera = Rc::new(RefCell::new(CameraRig::default()));
+        let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
+        let anims = Rc::new(RefCell::new(AnimationSystem::new()));
+        let shadow = Rc::new(RefCell::new(ShadowQuality::default()));
+        let engine = ScriptEngine::new(
+            Rc::clone(&world),
+            Rc::clone(&camera),
+            Rc::clone(&ragdolls),
+            Rc::clone(&anims),
+            Rc::clone(&shadow),
+        )
+        .unwrap();
+        assert_eq!(*shadow.borrow(), ShadowQuality::Medium);
+        engine
+            .run_str(
+                r#"
+                engine.set_shadow_quality("ultra")
+                assert(engine.get_shadow_quality() == "ultra")
+                engine.set_shadow_quality("low")
+                assert(engine.get_shadow_quality() == "low")
+                "#,
+            )
+            .unwrap();
+        assert_eq!(*shadow.borrow(), ShadowQuality::Low);
+        assert!(engine.run_str("engine.set_shadow_quality('nightmare')").is_err());
     }
 }

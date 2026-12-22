@@ -433,6 +433,7 @@ dependencies = [
  "bytemuck",
  "delira_core",
  "glam",
+ "naga",
  "pollster",
  "thiserror 2.0.21",
  "wgpu",

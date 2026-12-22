@@ -1,5 +1,6 @@
 use crate::mesh::{Mesh, Vertex};
-use delira_core::CameraRig;
+use delira_core::camera::OPENGL_TO_WGPU_MATRIX;
+use delira_core::{CameraRig, ShadowQuality};
 use glam::{Mat4, Vec3, Vec4};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
@@ -21,10 +22,12 @@ pub enum RenderError {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct CameraUniform {
     view_proj: [[f32; 4]; 4],
+    light_view_proj: [[f32; 4]; 4],
     cam_pos: [f32; 4],
     light_dir: [f32; 4],
     light_color: [f32; 4],
     ambient: [f32; 4],
+    shadow_params: [f32; 4],
 }
 
 #[repr(C)]
@@ -60,6 +63,13 @@ pub struct Renderer {
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     draw_layout: wgpu::BindGroupLayout,
+    shadow_layout: wgpu::BindGroupLayout,
+    shadow_pipeline: wgpu::RenderPipeline,
+    shadow_texture: wgpu::Texture,
+    shadow_view: wgpu::TextureView,
+    shadow_sampler: wgpu::Sampler,
+    shadow_bind_group: wgpu::BindGroup,
+    shadow_quality: ShadowQuality,
     meshes: Vec<MeshGpu>,
     light_dir: Vec3,
     light_color: Vec3,
@@ -160,9 +170,93 @@ impl Renderer {
             }],
         });
 
+        let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("shadow-layout"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
+        });
+
+        let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("shadow-sampler"),
+            address_mode_u: wgpu::AddressMode::ClampToEdge,
+            address_mode_v: wgpu::AddressMode::ClampToEdge,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Nearest,
+            min_filter: wgpu::FilterMode::Nearest,
+            mipmap_filter: wgpu::FilterMode::Nearest,
+            compare: Some(wgpu::CompareFunction::LessEqual),
+            ..Default::default()
+        });
+
+        let shadow_quality = ShadowQuality::default();
+        let (shadow_texture, shadow_view) =
+            Self::create_shadow_texture(&device, shadow_quality.map_size());
+        let shadow_bind_group = Self::create_shadow_bind_group(
+            &device,
+            &shadow_layout,
+            &shadow_view,
+            &shadow_sampler,
+        );
+
+        let shadow_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("shadow-pipeline-layout"),
+            bind_group_layouts: &[&camera_layout, &draw_layout],
+            push_constant_ranges: &[],
+        });
+        let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("delira-shadow-pipeline"),
+            layout: Some(&shadow_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_shadow"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Vertex::layout()],
+            },
+            fragment: None,
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                strip_index_format: None,
+                front_face: wgpu::FrontFace::Ccw,
+                cull_mode: None,
+                polygon_mode: wgpu::PolygonMode::Fill,
+                unclipped_depth: false,
+                conservative: false,
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: true,
+                depth_compare: wgpu::CompareFunction::Less,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: 1,
+                mask: !0,
+                alpha_to_coverage_enabled: false,
+            },
+            multiview: None,
+            cache: None,
+        });
+
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("delira-pipeline-layout"),
-            bind_group_layouts: &[&camera_layout, &draw_layout],
+            bind_group_layouts: &[&camera_layout, &draw_layout, &shadow_layout],
             push_constant_ranges: &[],
         });
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -222,6 +316,13 @@ impl Renderer {
             camera_buffer,
             camera_bind_group,
             draw_layout,
+            shadow_layout,
+            shadow_pipeline,
+            shadow_texture,
+            shadow_view,
+            shadow_sampler,
+            shadow_bind_group,
+            shadow_quality,
             meshes: Vec::new(),
             light_dir: Vec3::new(0.5, 1.0, 0.3).normalize(),
             light_color: Vec3::splat(1.0),
@@ -247,6 +348,64 @@ impl Renderer {
         texture.create_view(&wgpu::TextureViewDescriptor::default())
     }
 
+    fn create_shadow_texture(
+        device: &wgpu::Device,
+        size: u32,
+    ) -> (wgpu::Texture, wgpu::TextureView) {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("shadow-map"),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        (texture, view)
+    }
+
+    fn create_shadow_bind_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        view: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("shadow-bind-group"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        })
+    }
+
+    fn light_matrix(&self) -> Mat4 {
+        let center = Vec3::ZERO;
+        let dir = self.light_dir;
+        let eye = center + dir * 60.0;
+        let up = if dir.y.abs() > 0.99 {
+            Vec3::Z
+        } else {
+            Vec3::Y
+        };
+        let view = Mat4::look_at_rh(eye, center, up);
+        let proj = OPENGL_TO_WGPU_MATRIX * Mat4::orthographic_rh(-25.0, 25.0, -25.0, 25.0, 1.0, 150.0);
+        proj * view
+    }
+
     pub fn window(&self) -> &Arc<Window> {
         &self.window
     }
@@ -263,6 +422,26 @@ impl Renderer {
         self.light_dir = direction.normalize();
         self.light_color = color;
         self.ambient = ambient;
+    }
+
+    pub fn shadow_quality(&self) -> ShadowQuality {
+        self.shadow_quality
+    }
+
+    pub fn set_shadow_quality(&mut self, quality: ShadowQuality) {
+        if quality == self.shadow_quality {
+            return;
+        }
+        self.shadow_quality = quality;
+        let (texture, view) = Self::create_shadow_texture(&self.device, quality.map_size());
+        self.shadow_texture = texture;
+        self.shadow_view = view;
+        self.shadow_bind_group = Self::create_shadow_bind_group(
+            &self.device,
+            &self.shadow_layout,
+            &self.shadow_view,
+            &self.shadow_sampler,
+        );
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -342,10 +521,17 @@ impl Renderer {
         let eye = camera.eye();
         let uniform = CameraUniform {
             view_proj: camera.view_proj(aspect).to_cols_array_2d(),
+            light_view_proj: self.light_matrix().to_cols_array_2d(),
             cam_pos: [eye.x, eye.y, eye.z, 1.0],
             light_dir: [self.light_dir.x, self.light_dir.y, self.light_dir.z, 0.0],
             light_color: [self.light_color.x, self.light_color.y, self.light_color.z, 1.0],
             ambient: [self.ambient, self.ambient, self.ambient, 1.0],
+            shadow_params: [
+                1.0 / self.shadow_quality.map_size() as f32,
+                self.shadow_quality.pcf_radius(),
+                0.002,
+                1.0,
+            ],
         };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
@@ -361,6 +547,30 @@ impl Renderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("delira-encoder"),
             });
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("delira-shadow-pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.shadow_pipeline);
+            pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            for mesh in &self.meshes {
+                pass.set_bind_group(1, &mesh.draw_bind_group, &[]);
+                pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+            }
+        }
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("delira-render-pass"),
@@ -390,6 +600,7 @@ impl Renderer {
             });
             pass.set_pipeline(&self.pipeline);
             pass.set_bind_group(0, &self.camera_bind_group, &[]);
+            pass.set_bind_group(2, &self.shadow_bind_group, &[]);
             for mesh in &self.meshes {
                 pass.set_bind_group(1, &mesh.draw_bind_group, &[]);
                 pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));

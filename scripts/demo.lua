@@ -1,5 +1,6 @@
 time = 0
 last_log = 0
+quality_set = false
 
 engine.log("DeliraEngine demo start")
 engine.set_gravity({x = 0, y = -9.81, z = 0})
@@ -108,6 +109,11 @@ function tick(dt)
         distance = 14,
         target = {x = 0, y = 1.5, z = 0},
     })
+    if not quality_set and time > 1 then
+        quality_set = true
+        engine.set_shadow_quality("high")
+        engine.log("shadow quality: high")
+    end
     if not ragdoll_active and time > 3 then
         ragdoll_active = true
         engine.set_ragdoll_active(ragdoll, true)
