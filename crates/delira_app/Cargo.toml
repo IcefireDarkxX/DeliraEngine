@@ -1,0 +1,19 @@
+[package]
+name = "delira_app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "delira"
+path = "src/main.rs"
+
+[dependencies]
+delira_core = { path = "../delira_core" }
+delira_render = { path = "../delira_render" }
+delira_physics = { path = "../delira_physics" }
+delira_script = { path = "../delira_script" }
+winit.workspace = true
+env_logger.workspace = true
+log.workspace = true
+glam.workspace = true
