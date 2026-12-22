@@ -379,9 +379,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 
 [[package]]
+name = "delira_anim"
+version = "0.1.0"
+dependencies = [
+ "delira_physics",
+ "delira_ragdoll",
+ "glam",
+]
+
+[[package]]
 name = "delira_app"
 version = "0.1.0"
 dependencies = [
+ "delira_anim",
  "delira_core",
  "delira_physics",
  "delira_ragdoll",
@@ -433,6 +443,7 @@ dependencies = [
 name = "delira_script"
 version = "0.1.0"
 dependencies = [
+ "delira_anim",
  "delira_core",
  "delira_physics",
  "delira_ragdoll",

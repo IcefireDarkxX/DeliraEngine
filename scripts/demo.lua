@@ -74,6 +74,30 @@ engine.spawn_joint({
 local ragdoll = engine.spawn_ragdoll({x = 3, y = 0, z = 0})
 local ragdoll_active = false
 
+local wave = {
+    name = "wave",
+    duration = 2.0,
+    tracks = {
+        {
+            part = "upperarm_r",
+            keys = {
+                {time = 0.0, rotation = engine.quat_from_euler({x = 0, y = 0, z = 2.2})},
+                {time = 1.0, rotation = engine.quat_from_euler({x = 0, y = 0, z = 1.6})},
+                {time = 2.0, rotation = engine.quat_from_euler({x = 0, y = 0, z = 2.2})},
+            },
+        },
+        {
+            part = "forearm_r",
+            keys = {
+                {time = 0.0, rotation = engine.quat_from_euler({x = 0, y = 0, z = 0.4})},
+                {time = 1.0, rotation = engine.quat_from_euler({x = 0, y = 0, z = 0.9})},
+                {time = 2.0, rotation = engine.quat_from_euler({x = 0, y = 0, z = 0.4})},
+            },
+        },
+    },
+}
+engine.play_animation(ragdoll, wave)
+
 engine.log(" bodies: " .. engine.body_count())
 
 function tick(dt)

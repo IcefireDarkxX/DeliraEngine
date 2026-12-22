@@ -9,6 +9,7 @@ name = "delira"
 path = "src/main.rs"
 
 [dependencies]
+delira_anim = { path = "../delira_anim" }
 delira_core = { path = "../delira_core" }
 delira_render = { path = "../delira_render" }
 delira_physics = { path = "../delira_physics" }

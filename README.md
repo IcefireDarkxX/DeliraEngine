@@ -9,6 +9,7 @@ Motore grafico 3D con motore fisico e scripting Lua, scritto in Rust.
 - **Fisica a corpi rigidi**: forme sphere e box, gravità, integrazione semi-implicita, solver a impulsi sequenziali con attrito e restitution, manifold SAT a 15 assi con clipping della faccia incidente; i corpi connessi da un joint non collidono tra loro
 - **Joint**: spherical (point-to-point) e fixed (vincolo lineare + angolare)
 - **Ragdoll**: componente humanoid a 11 corpi e 10 joint spherical, con pose statica attivabile/disattivabile da Lua per l'effetto ragdoll
+- **Animazione**: clip a keyframe con slerp delle rotazioni e lerp della root, forward kinematics sullo scheletro; le animazioni vengono applicate ai personaggi solo quando non sono in modalità ragdoll
 - **Scripting Lua 5.4** (via `mlua`): spawn di corpi e joint, gravità, camera, letture/scritture di stato, callback `tick(dt)` per frame
 
 ## Requisiti
@@ -29,7 +30,7 @@ cargo test --workspace
 cargo run -p delira_app -- scripts/demo.lua
 ```
 
-Il demo crea una torre di box, palline rimbalzanti, un pendolo con joint sferico, una coppia vincolata con joint fisso e un ragdoll che viene attivato dopo 3 secondi e collassa; la camera orbita automaticamente. Premi **Esc** per uscire.
+Il demo crea una torre di box, palline rimbalzanti, un pendolo con joint sferico, una coppia vincolata con joint fisso e un ragdoll che saluta con un'animazione `wave` e viene attivato dopo 3 secondi collassando; la camera orbita automaticamente. Premi **Esc** per uscire.
 
 ## Struttura del workspace
 
@@ -39,6 +40,7 @@ Il demo crea una torre di box, palline rimbalzanti, un pendolo con joint sferico
 | `delira_render` | Renderer wgpu, mesh, parser OBJ, shader WGSL |
 | `delira_physics` | Corpi rigidi, collisioni, solver, joint |
 | `delira_ragdoll` | Componente ragdoll: scheletro humanoid e RagdollSystem |
+| `delira_anim` | Clip di animazione, campionamento e animatore forward kinematics |
 | `delira_script` | Binding Lua per le API del motore |
 | `delira_app` | Binary `delira` che integra tutti i moduli |
 
@@ -54,6 +56,12 @@ Tutte le funzioni stanno nella tabella globale `engine`.
 - `engine.spawn_ragdoll(offset) -> handle`: crea uno scheletro humanoid in pose statica nell'offset indicato
 - `engine.set_ragdoll_active(handle, bool)`: `true` attiva l'effetto ragdoll (corpi dinamici), `false` torna alla pose statica
 - `engine.ragdoll_count() -> integer`
+- `engine.quat_from_euler({x, y, z}) -> quat`: converte rotazioni Eulero XYZ in quaternion per le keyframe
+- `engine.play_animation(ragdoll_handle, clip)`: applica una clip al personaggio. Formato clip:
+  - `name`, `duration`, `looped` (default true)
+  - `tracks`: array di track; track di rotazione `{part = "upperarm_r", keys = {{time = 0, rotation = quat}, ...}}` oppure track di root `{root = true, keys = {{time = 0, position = vec}, ...}}`
+  - parti valide: `pelvis`, `torso`, `head`, `upperarm_l`, `upperarm_r`, `forearm_l`, `forearm_r`, `thigh_l`, `thigh_r`, `shin_l`, `shin_r`
+- `engine.stop_animation(ragdoll_handle)`: ferma la clip (l'ultima posa resta)
 - `engine.set_gravity({x, y, z})`
 - `engine.get_position(handle)`, `engine.get_rotation(handle)`, `engine.get_linear_velocity(handle)`
 - `engine.set_position(handle, vec)`, `engine.set_linear_velocity(handle, vec)`, `engine.set_angular_velocity(handle, vec)`

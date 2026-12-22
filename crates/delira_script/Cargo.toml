@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+delira_anim = { path = "../delira_anim" }
 delira_core = { path = "../delira_core" }
 delira_physics = { path = "../delira_physics" }
 delira_ragdoll = { path = "../delira_ragdoll" }

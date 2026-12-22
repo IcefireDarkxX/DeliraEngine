@@ -19,10 +19,19 @@ pub enum BodyPart {
     ShinR,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct BoneDef {
+    pub part: BodyPart,
+    pub parent: Option<BodyPart>,
+    pub anchor_parent: Vec3,
+    pub anchor_self: Vec3,
+}
+
 #[derive(Debug)]
 pub struct Ragdoll {
     pub handle: RagdollHandle,
     bodies: Vec<(BodyPart, BodyHandle)>,
+    bones: Vec<BoneDef>,
     active: bool,
 }
 
@@ -41,6 +50,119 @@ impl Ragdoll {
     pub fn bodies(&self) -> &[(BodyPart, BodyHandle)] {
         &self.bodies
     }
+
+    pub fn bones(&self) -> &[BoneDef] {
+        &self.bones
+    }
+}
+
+struct BoneSpec {
+    part: BodyPart,
+    parent: Option<BodyPart>,
+    shape: Shape,
+    local: Vec3,
+    anchor_parent: Vec3,
+    anchor_self: Vec3,
+}
+
+fn box_shape(x: f32, y: f32, z: f32) -> Shape {
+    Shape::Box {
+        half_extents: Vec3::new(x, y, z),
+    }
+}
+
+fn skeleton_specs() -> Vec<BoneSpec> {
+    use BodyPart::*;
+    vec![
+        BoneSpec {
+            part: Pelvis,
+            parent: None,
+            shape: box_shape(0.15, 0.1, 0.1),
+            local: Vec3::new(0.0, 1.0, 0.0),
+            anchor_parent: Vec3::ZERO,
+            anchor_self: Vec3::ZERO,
+        },
+        BoneSpec {
+            part: Torso,
+            parent: Some(Pelvis),
+            shape: box_shape(0.2, 0.25, 0.12),
+            local: Vec3::new(0.0, 1.35, 0.0),
+            anchor_parent: Vec3::new(0.0, 0.1, 0.0),
+            anchor_self: Vec3::new(0.0, -0.25, 0.0),
+        },
+        BoneSpec {
+            part: Head,
+            parent: Some(Torso),
+            shape: Shape::Ball { radius: 0.12 },
+            local: Vec3::new(0.0, 1.72, 0.0),
+            anchor_parent: Vec3::new(0.0, 0.25, 0.0),
+            anchor_self: Vec3::new(0.0, -0.12, 0.0),
+        },
+        BoneSpec {
+            part: UpperArmL,
+            parent: Some(Torso),
+            shape: box_shape(0.05, 0.15, 0.05),
+            local: Vec3::new(-0.25, 1.35, 0.0),
+            anchor_parent: Vec3::new(-0.25, 0.15, 0.0),
+            anchor_self: Vec3::new(0.0, 0.15, 0.0),
+        },
+        BoneSpec {
+            part: UpperArmR,
+            parent: Some(Torso),
+            shape: box_shape(0.05, 0.15, 0.05),
+            local: Vec3::new(0.25, 1.35, 0.0),
+            anchor_parent: Vec3::new(0.25, 0.15, 0.0),
+            anchor_self: Vec3::new(0.0, 0.15, 0.0),
+        },
+        BoneSpec {
+            part: ForearmL,
+            parent: Some(UpperArmL),
+            shape: box_shape(0.04, 0.13, 0.04),
+            local: Vec3::new(-0.25, 1.07, 0.0),
+            anchor_parent: Vec3::new(0.0, -0.15, 0.0),
+            anchor_self: Vec3::new(0.0, 0.13, 0.0),
+        },
+        BoneSpec {
+            part: ForearmR,
+            parent: Some(UpperArmR),
+            shape: box_shape(0.04, 0.13, 0.04),
+            local: Vec3::new(0.25, 1.07, 0.0),
+            anchor_parent: Vec3::new(0.0, -0.15, 0.0),
+            anchor_self: Vec3::new(0.0, 0.13, 0.0),
+        },
+        BoneSpec {
+            part: ThighL,
+            parent: Some(Pelvis),
+            shape: box_shape(0.07, 0.2, 0.07),
+            local: Vec3::new(-0.1, 0.75, 0.0),
+            anchor_parent: Vec3::new(-0.1, -0.05, 0.0),
+            anchor_self: Vec3::new(0.0, 0.2, 0.0),
+        },
+        BoneSpec {
+            part: ThighR,
+            parent: Some(Pelvis),
+            shape: box_shape(0.07, 0.2, 0.07),
+            local: Vec3::new(0.1, 0.75, 0.0),
+            anchor_parent: Vec3::new(0.1, -0.05, 0.0),
+            anchor_self: Vec3::new(0.0, 0.2, 0.0),
+        },
+        BoneSpec {
+            part: ShinL,
+            parent: Some(ThighL),
+            shape: box_shape(0.06, 0.2, 0.06),
+            local: Vec3::new(-0.1, 0.35, 0.0),
+            anchor_parent: Vec3::new(0.0, -0.2, 0.0),
+            anchor_self: Vec3::new(0.0, 0.2, 0.0),
+        },
+        BoneSpec {
+            part: ShinR,
+            parent: Some(ThighR),
+            shape: box_shape(0.06, 0.2, 0.06),
+            local: Vec3::new(0.1, 0.35, 0.0),
+            anchor_parent: Vec3::new(0.0, -0.2, 0.0),
+            anchor_self: Vec3::new(0.0, 0.2, 0.0),
+        },
+    ]
 }
 
 #[derive(Debug, Default)]
@@ -54,116 +176,44 @@ impl RagdollSystem {
     }
 
     pub fn spawn(&mut self, world: &mut PhysicsWorld, offset: Vec3) -> RagdollHandle {
+        let specs = skeleton_specs();
+        let index_of = |part: BodyPart| specs.iter().position(|s| s.part == part).unwrap();
+        let mut handles: Vec<BodyHandle> = Vec::new();
         let mut bodies: Vec<(BodyPart, BodyHandle)> = Vec::new();
-        let mut add = |world: &mut PhysicsWorld,
-                       part: BodyPart,
-                       shape: Shape,
-                       local: Vec3| {
+        for spec in &specs {
             let handle = world.spawn_body(BodyParams {
-                shape,
-                position: offset + local,
+                shape: spec.shape,
+                position: offset + spec.local,
                 is_static: true,
                 friction: 0.7,
                 ..Default::default()
             });
-            bodies.push((part, handle));
-            handle
-        };
-        let b = |x, y, z| Shape::Box {
-            half_extents: Vec3::new(x, y, z),
-        };
-        let pelvis = add(
-            world,
-            BodyPart::Pelvis,
-            b(0.15, 0.1, 0.1),
-            Vec3::new(0.0, 1.0, 0.0),
-        );
-        let torso = add(
-            world,
-            BodyPart::Torso,
-            b(0.2, 0.25, 0.12),
-            Vec3::new(0.0, 1.35, 0.0),
-        );
-        let head = add(
-            world,
-            BodyPart::Head,
-            Shape::Ball { radius: 0.12 },
-            Vec3::new(0.0, 1.72, 0.0),
-        );
-        let upperarm_l = add(
-            world,
-            BodyPart::UpperArmL,
-            b(0.05, 0.15, 0.05),
-            Vec3::new(-0.25, 1.35, 0.0),
-        );
-        let upperarm_r = add(
-            world,
-            BodyPart::UpperArmR,
-            b(0.05, 0.15, 0.05),
-            Vec3::new(0.25, 1.35, 0.0),
-        );
-        let forearm_l = add(
-            world,
-            BodyPart::ForearmL,
-            b(0.04, 0.13, 0.04),
-            Vec3::new(-0.25, 1.07, 0.0),
-        );
-        let forearm_r = add(
-            world,
-            BodyPart::ForearmR,
-            b(0.04, 0.13, 0.04),
-            Vec3::new(0.25, 1.07, 0.0),
-        );
-        let thigh_l = add(
-            world,
-            BodyPart::ThighL,
-            b(0.07, 0.2, 0.07),
-            Vec3::new(-0.1, 0.75, 0.0),
-        );
-        let thigh_r = add(
-            world,
-            BodyPart::ThighR,
-            b(0.07, 0.2, 0.07),
-            Vec3::new(0.1, 0.75, 0.0),
-        );
-        let shin_l = add(
-            world,
-            BodyPart::ShinL,
-            b(0.06, 0.2, 0.06),
-            Vec3::new(-0.1, 0.35, 0.0),
-        );
-        let shin_r = add(
-            world,
-            BodyPart::ShinR,
-            b(0.06, 0.2, 0.06),
-            Vec3::new(0.1, 0.35, 0.0),
-        );
-        world.add_spherical_joint(pelvis, torso, Vec3::new(0.0, 0.1, 0.0), Vec3::new(0.0, -0.25, 0.0));
-        world.add_spherical_joint(torso, head, Vec3::new(0.0, 0.25, 0.0), Vec3::new(0.0, -0.12, 0.0));
-        for (upperarm, sign) in [(upperarm_l, -1.0), (upperarm_r, 1.0)] {
+            handles.push(handle);
+            bodies.push((spec.part, handle));
+        }
+        for (index, spec) in specs.iter().enumerate().skip(1) {
+            let parent = index_of(spec.parent.unwrap());
             world.add_spherical_joint(
-                torso,
-                upperarm,
-                Vec3::new(sign * 0.25, 0.15, 0.0),
-                Vec3::new(0.0, 0.15, 0.0),
+                handles[parent],
+                handles[index],
+                spec.anchor_parent,
+                spec.anchor_self,
             );
         }
-        world.add_spherical_joint(upperarm_l, forearm_l, Vec3::new(0.0, -0.15, 0.0), Vec3::new(0.0, 0.13, 0.0));
-        world.add_spherical_joint(upperarm_r, forearm_r, Vec3::new(0.0, -0.15, 0.0), Vec3::new(0.0, 0.13, 0.0));
-        for (thigh, sign) in [(thigh_l, -1.0), (thigh_r, 1.0)] {
-            world.add_spherical_joint(
-                pelvis,
-                thigh,
-                Vec3::new(sign * 0.1, -0.05, 0.0),
-                Vec3::new(0.0, 0.2, 0.0),
-            );
-        }
-        world.add_spherical_joint(thigh_l, shin_l, Vec3::new(0.0, -0.2, 0.0), Vec3::new(0.0, 0.2, 0.0));
-        world.add_spherical_joint(thigh_r, shin_r, Vec3::new(0.0, -0.2, 0.0), Vec3::new(0.0, 0.2, 0.0));
+        let bones = specs
+            .iter()
+            .map(|s| BoneDef {
+                part: s.part,
+                parent: s.parent,
+                anchor_parent: s.anchor_parent,
+                anchor_self: s.anchor_self,
+            })
+            .collect();
         let handle = RagdollHandle(self.ragdolls.len());
         self.ragdolls.push(Ragdoll {
             handle,
             bodies,
+            bones,
             active: false,
         });
         handle
@@ -225,12 +275,38 @@ mod tests {
         assert_eq!(world.joints().len(), 10);
         let ragdoll = system.get(handle).unwrap();
         assert!(!ragdoll.is_active());
+        assert_eq!(ragdoll.bones().len(), 11);
         let pelvis = ragdoll.body(BodyPart::Pelvis).unwrap();
         let y0 = world.body(pelvis).position.y;
         for _ in 0..120 {
             world.step(DT);
         }
         assert!((world.body(pelvis).position.y - y0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn bones_form_a_tree_with_consistent_anchors() {
+        let mut world = PhysicsWorld::new();
+        let mut system = RagdollSystem::new();
+        let handle = system.spawn(&mut world, Vec3::ZERO);
+        let ragdoll = system.get(handle).unwrap();
+        for bone in ragdoll.bones() {
+            if let Some(parent) = bone.parent {
+                let parent_handle = ragdoll.body(parent).unwrap();
+                let child_handle = ragdoll.body(bone.part).unwrap();
+                let p = world.body(parent_handle);
+                let c = world.body(child_handle);
+                let a_parent = p.position + p.rotation * bone.anchor_parent;
+                let a_child = c.position + c.rotation * bone.anchor_self;
+                assert!(
+                    (a_parent - a_child).length() < 1e-4,
+                    "anchor mismatch on {:?}: {:?} vs {:?}",
+                    bone.part,
+                    a_parent,
+                    a_child
+                );
+            }
+        }
     }
 
     #[test]
