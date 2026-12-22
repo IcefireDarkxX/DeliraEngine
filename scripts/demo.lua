@@ -71,6 +71,9 @@ engine.spawn_joint({
     anchor2 = {x = -1.5, y = 0, z = 0},
 })
 
+local ragdoll = engine.spawn_ragdoll({x = 3, y = 0, z = 0})
+local ragdoll_active = false
+
 engine.log(" bodies: " .. engine.body_count())
 
 function tick(dt)
@@ -81,6 +84,11 @@ function tick(dt)
         distance = 14,
         target = {x = 0, y = 1.5, z = 0},
     })
+    if not ragdoll_active and time > 3 then
+        ragdoll_active = true
+        engine.set_ragdoll_active(ragdoll, true)
+        engine.log("ragdoll activated")
+    end
     if time - last_log > 3 then
         last_log = time
         local p = engine.get_position(bob)

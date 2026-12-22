@@ -1,5 +1,6 @@
 use delira_core::CameraRig;
 use delira_physics::{BodyHandle, BodyParams, PhysicsWorld, Shape};
+use delira_ragdoll::{RagdollHandle, RagdollSystem};
 use glam::{Quat, Vec3};
 use mlua::{Lua, Table, Value};
 use std::cell::RefCell;
@@ -62,6 +63,7 @@ impl ScriptEngine {
     pub fn new(
         world: Rc<RefCell<PhysicsWorld>>,
         camera: Rc<RefCell<CameraRig>>,
+        ragdolls: Rc<RefCell<RagdollSystem>>,
     ) -> mlua::Result<Self> {
         let lua = Lua::new();
         let engine = lua.create_table()?;
@@ -257,6 +259,46 @@ impl ScriptEngine {
             )?;
         }
 
+        {
+            let world = Rc::clone(&world);
+            let ragdolls = Rc::clone(&ragdolls);
+            engine.set(
+                "spawn_ragdoll",
+                lua.create_function(move |_lua, value: Value| {
+                    let offset = vec3_from_value(value)?;
+                    let handle = {
+                        let mut world = world.borrow_mut();
+                        let mut ragdolls = ragdolls.borrow_mut();
+                        ragdolls.spawn(&mut world, offset)
+                    };
+                    Ok(handle.0 as i64)
+                })?,
+            )?;
+        }
+
+        {
+            let world = Rc::clone(&world);
+            let ragdolls = Rc::clone(&ragdolls);
+            engine.set(
+                "set_ragdoll_active",
+                lua.create_function(move |_lua, (value, active): (Value, bool)| {
+                    let handle = handle_from_value(value)?;
+                    let mut world = world.borrow_mut();
+                    let mut ragdolls = ragdolls.borrow_mut();
+                    ragdolls.set_active(&mut world, RagdollHandle(handle.0), active);
+                    Ok(())
+                })?,
+            )?;
+        }
+
+        {
+            let ragdolls = Rc::clone(&ragdolls);
+            engine.set(
+                "ragdoll_count",
+                lua.create_function(move |_lua, ()| Ok(ragdolls.borrow().len() as i64))?,
+            )?;
+        }
+
         engine.set(
             "log",
             lua.create_function(|_lua, message: String| {
@@ -296,7 +338,9 @@ mod tests {
     fn make_engine() -> (ScriptEngine, Rc<RefCell<PhysicsWorld>>, Rc<RefCell<CameraRig>>) {
         let world = Rc::new(RefCell::new(PhysicsWorld::new()));
         let camera = Rc::new(RefCell::new(CameraRig::default()));
-        let engine = ScriptEngine::new(Rc::clone(&world), Rc::clone(&camera)).unwrap();
+        let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
+        let engine =
+            ScriptEngine::new(Rc::clone(&world), Rc::clone(&camera), ragdolls).unwrap();
         (engine, world, camera)
     }
 
@@ -390,5 +434,44 @@ mod tests {
         assert!(engine
             .run_str("engine.spawn_body({shape = 'cylinder'})")
             .is_err());
+    }
+
+    #[test]
+    fn script_controls_ragdoll() {
+        let world = Rc::new(RefCell::new(PhysicsWorld::new()));
+        let camera = Rc::new(RefCell::new(CameraRig::default()));
+        let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
+        let engine = ScriptEngine::new(
+            Rc::clone(&world),
+            Rc::clone(&camera),
+            Rc::clone(&ragdolls),
+        )
+        .unwrap();
+        engine
+            .run_str(
+                r#"
+                local rd = engine.spawn_ragdoll({x = 0, y = 0, z = 0})
+                assert(engine.ragdoll_count() == 1)
+                assert(engine.body_count() == 11)
+                engine.set_ragdoll_active(rd, true)
+                "#,
+            )
+            .unwrap();
+        assert!(ragdolls
+            .borrow()
+            .get(RagdollHandle(0))
+            .unwrap()
+            .is_active());
+        for _ in 0..60 {
+            world.borrow_mut().step(1.0 / 60.0);
+        }
+        let ragdoll = ragdolls.borrow();
+        let pelvis = ragdoll
+            .get(RagdollHandle(0))
+            .unwrap()
+            .body(delira_ragdoll::BodyPart::Pelvis)
+            .unwrap();
+        let y = world.borrow().body(pelvis).position.y;
+        assert!(y < 0.0, "ragdoll did not fall: pelvis y = {y}");
     }
 }

@@ -13,6 +13,7 @@ delira_core = { path = "../delira_core" }
 delira_render = { path = "../delira_render" }
 delira_physics = { path = "../delira_physics" }
 delira_script = { path = "../delira_script" }
+delira_ragdoll = { path = "../delira_ragdoll" }
 winit.workspace = true
 env_logger.workspace = true
 log.workspace = true

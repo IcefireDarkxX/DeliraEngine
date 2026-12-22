@@ -50,11 +50,7 @@ pub struct Body {
 
 impl Body {
     pub fn new(params: BodyParams) -> Self {
-        let mass = if params.is_static {
-            0.0
-        } else {
-            params.density * params.shape.volume()
-        };
+        let mass = params.density * params.shape.volume();
         let inertia = params.shape.inertia_diagonal(mass);
         let inv_inertia_local = if params.is_static || mass <= 0.0 {
             Vec3::ZERO
@@ -72,11 +68,38 @@ impl Body {
             lin_vel: params.lin_vel,
             ang_vel: params.ang_vel,
             mass,
-            inv_mass: if mass > 0.0 { 1.0 / mass } else { 0.0 },
+            inv_mass: if !params.is_static && mass > 0.0 {
+                1.0 / mass
+            } else {
+                0.0
+            },
             inv_inertia_local,
             restitution: params.restitution.clamp(0.0, 1.0),
             friction: params.friction.max(0.0),
             is_static: params.is_static,
+        }
+    }
+
+    pub fn set_static(&mut self, is_static: bool) {
+        self.is_static = is_static;
+        self.inv_mass = if is_static || self.mass <= 0.0 {
+            0.0
+        } else {
+            1.0 / self.mass
+        };
+        self.inv_inertia_local = if is_static || self.mass <= 0.0 {
+            Vec3::ZERO
+        } else {
+            let inertia = self.shape.inertia_diagonal(self.mass);
+            Vec3::new(
+                1.0 / inertia.x.max(1e-9),
+                1.0 / inertia.y.max(1e-9),
+                1.0 / inertia.z.max(1e-9),
+            )
+        };
+        if is_static {
+            self.lin_vel = Vec3::ZERO;
+            self.ang_vel = Vec3::ZERO;
         }
     }
 

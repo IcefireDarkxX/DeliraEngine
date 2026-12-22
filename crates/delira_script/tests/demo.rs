@@ -1,5 +1,6 @@
 use delira_core::CameraRig;
 use delira_physics::PhysicsWorld;
+use delira_ragdoll::RagdollSystem;
 use delira_script::ScriptEngine;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -8,11 +9,17 @@ use std::rc::Rc;
 fn demo_script_runs_and_simulates() {
     let world = Rc::new(RefCell::new(PhysicsWorld::new()));
     let camera = Rc::new(RefCell::new(CameraRig::default()));
-    let engine = ScriptEngine::new(Rc::clone(&world), Rc::clone(&camera)).unwrap();
+    let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
+    let engine = ScriptEngine::new(
+        Rc::clone(&world),
+        Rc::clone(&camera),
+        Rc::clone(&ragdolls),
+    )
+    .unwrap();
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/demo.lua");
     engine.run_file(path).unwrap();
-    assert_eq!(world.borrow().bodies().len(), 16);
-    assert_eq!(world.borrow().joints().len(), 2);
+    assert_eq!(world.borrow().bodies().len(), 27);
+    assert_eq!(world.borrow().joints().len(), 12);
     for _ in 0..600 {
         world.borrow_mut().step(1.0 / 60.0);
         engine.tick(1.0 / 60.0).unwrap();

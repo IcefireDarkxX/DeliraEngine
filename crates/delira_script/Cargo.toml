@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 delira_core = { path = "../delira_core" }
 delira_physics = { path = "../delira_physics" }
+delira_ragdoll = { path = "../delira_ragdoll" }
 glam.workspace = true
 mlua.workspace = true
 thiserror.workspace = true
