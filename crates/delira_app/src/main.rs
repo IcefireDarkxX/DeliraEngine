@@ -1,5 +1,7 @@
+use delira_anim::AnimationSystem;
 use delira_core::{CameraRig, FixedStep};
 use delira_physics::{BodyHandle, PhysicsWorld, Shape};
+use delira_ragdoll::RagdollSystem;
 use delira_render::{Mesh, MeshHandle, Renderer};
 use delira_script::ScriptEngine;
 use glam::{Mat4, Vec3, Vec4};
@@ -28,6 +30,8 @@ struct App {
     renderer: Option<Renderer>,
     world: Rc<RefCell<PhysicsWorld>>,
     camera: Rc<RefCell<CameraRig>>,
+    ragdolls: Rc<RefCell<RagdollSystem>>,
+    anims: Rc<RefCell<AnimationSystem>>,
     script: Option<ScriptEngine>,
     body_meshes: HashMap<BodyHandle, MeshHandle>,
     sphere_mesh: Mesh,
@@ -43,6 +47,8 @@ impl App {
             renderer: None,
             world: Rc::new(RefCell::new(PhysicsWorld::new())),
             camera: Rc::new(RefCell::new(CameraRig::default())),
+            ragdolls: Rc::new(RefCell::new(RagdollSystem::new())),
+            anims: Rc::new(RefCell::new(AnimationSystem::new())),
             script: None,
             body_meshes: HashMap::new(),
             sphere_mesh: Mesh::uv_sphere(1.0, 32, 16),
@@ -106,6 +112,13 @@ impl App {
                 return;
             }
         }
+        {
+            let mut world = self.world.borrow_mut();
+            let ragdolls = self.ragdolls.borrow();
+            self.anims
+                .borrow_mut()
+                .update(dt, &mut world, &ragdolls);
+        }
         self.sync_meshes();
         let Some(renderer) = self.renderer.as_mut() else {
             return;
@@ -145,7 +158,12 @@ impl ApplicationHandler for App {
                 return;
             }
         };
-        let script = match ScriptEngine::new(Rc::clone(&self.world), Rc::clone(&self.camera)) {
+        let script = match ScriptEngine::new(
+            Rc::clone(&self.world),
+            Rc::clone(&self.camera),
+            Rc::clone(&self.ragdolls),
+            Rc::clone(&self.anims),
+        ) {
             Ok(script) => script,
             Err(error) => {
                 log::error!("failed to initialize lua: {error}");

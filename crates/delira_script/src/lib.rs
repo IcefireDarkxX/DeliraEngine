@@ -1,6 +1,8 @@
+use delira_anim::{AnimationClip, AnimationSystem, PositionKey, RotationKey};
 use delira_core::CameraRig;
 use delira_physics::{BodyHandle, BodyParams, PhysicsWorld, Shape};
-use glam::{Quat, Vec3};
+use delira_ragdoll::{BodyPart, RagdollHandle, RagdollSystem};
+use glam::{EulerRot, Quat, Vec3};
 use mlua::{Lua, Table, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -58,10 +60,79 @@ fn handle_from_value(value: Value) -> mlua::Result<BodyHandle> {
     }
 }
 
+fn body_part_from_name(name: &str) -> mlua::Result<BodyPart> {
+    Ok(match name {
+        "pelvis" => BodyPart::Pelvis,
+        "torso" => BodyPart::Torso,
+        "head" => BodyPart::Head,
+        "upperarm_l" => BodyPart::UpperArmL,
+        "upperarm_r" => BodyPart::UpperArmR,
+        "forearm_l" => BodyPart::ForearmL,
+        "forearm_r" => BodyPart::ForearmR,
+        "thigh_l" => BodyPart::ThighL,
+        "thigh_r" => BodyPart::ThighR,
+        "shin_l" => BodyPart::ShinL,
+        "shin_r" => BodyPart::ShinR,
+        other => {
+            return Err(mlua::Error::external(format!("unknown body part '{other}'")))
+        }
+    })
+}
+
+fn quat_from_table(t: &Table) -> mlua::Result<Quat> {
+    Ok(Quat::from_xyzw(
+        t.get::<f32>("x").unwrap_or(0.0),
+        t.get::<f32>("y").unwrap_or(0.0),
+        t.get::<f32>("z").unwrap_or(0.0),
+        t.get::<f32>("w").unwrap_or(1.0),
+    )
+    .normalize())
+}
+
+fn clip_from_lua(table: &Table) -> mlua::Result<AnimationClip> {
+    let name: String = table.get("name").unwrap_or_else(|_| "clip".to_string());
+    let duration: f32 = table.get("duration").unwrap_or(1.0);
+    let looped: bool = table.get("looped").unwrap_or(true);
+    let mut clip = AnimationClip::new(&name, duration);
+    clip.looped = looped;
+    let tracks: Table = table.get("tracks")?;
+    for track_result in tracks.sequence_values::<Table>() {
+        let track = track_result?;
+        if let Ok(part_name) = track.get::<String>("part") {
+            let part = body_part_from_name(&part_name)?;
+            let keys_table: Table = track.get("keys")?;
+            let mut keys = Vec::new();
+            for key_result in keys_table.sequence_values::<Table>() {
+                let key = key_result?;
+                let time: f32 = key.get("time")?;
+                let rotation: Table = key.get("rotation")?;
+                keys.push(RotationKey {
+                    time,
+                    rotation: quat_from_table(&rotation)?,
+                });
+            }
+            clip = clip.with_rotation_track(part, keys);
+        } else if track.get::<bool>("root").unwrap_or(false) {
+            let keys_table: Table = track.get("keys")?;
+            let mut keys = Vec::new();
+            for key_result in keys_table.sequence_values::<Table>() {
+                let key = key_result?;
+                let time: f32 = key.get("time")?;
+                let position = opt_vec3(&key, "position", Vec3::ZERO)?;
+                keys.push(PositionKey { time, position });
+            }
+            clip = clip.with_root_position(keys);
+        }
+    }
+    Ok(clip)
+}
+
 impl ScriptEngine {
     pub fn new(
         world: Rc<RefCell<PhysicsWorld>>,
         camera: Rc<RefCell<CameraRig>>,
+        ragdolls: Rc<RefCell<RagdollSystem>>,
+        anims: Rc<RefCell<AnimationSystem>>,
     ) -> mlua::Result<Self> {
         let lua = Lua::new();
         let engine = lua.create_table()?;
@@ -257,6 +328,93 @@ impl ScriptEngine {
             )?;
         }
 
+        {
+            let world = Rc::clone(&world);
+            let ragdolls = Rc::clone(&ragdolls);
+            engine.set(
+                "spawn_ragdoll",
+                lua.create_function(move |_lua, value: Value| {
+                    let offset = vec3_from_value(value)?;
+                    let handle = {
+                        let mut world = world.borrow_mut();
+                        let mut ragdolls = ragdolls.borrow_mut();
+                        ragdolls.spawn(&mut world, offset)
+                    };
+                    Ok(handle.0 as i64)
+                })?,
+            )?;
+        }
+
+        {
+            let world = Rc::clone(&world);
+            let ragdolls = Rc::clone(&ragdolls);
+            engine.set(
+                "set_ragdoll_active",
+                lua.create_function(move |_lua, (value, active): (Value, bool)| {
+                    let handle = handle_from_value(value)?;
+                    let mut world = world.borrow_mut();
+                    let mut ragdolls = ragdolls.borrow_mut();
+                    ragdolls.set_active(&mut world, RagdollHandle(handle.0), active);
+                    Ok(())
+                })?,
+            )?;
+        }
+
+        {
+            let ragdolls = Rc::clone(&ragdolls);
+            engine.set(
+                "ragdoll_count",
+                lua.create_function(move |_lua, ()| Ok(ragdolls.borrow().len() as i64))?,
+            )?;
+        }
+
+        {
+            engine.set(
+                "quat_from_euler",
+                lua.create_function(|lua, value: Value| {
+                    let e = vec3_from_value(value)?;
+                    let q = Quat::from_euler(EulerRot::XYZ, e.x, e.y, e.z);
+                    let t = lua.create_table()?;
+                    t.set("x", q.x)?;
+                    t.set("y", q.y)?;
+                    t.set("z", q.z)?;
+                    t.set("w", q.w)?;
+                    Ok(t)
+                })?,
+            )?;
+        }
+
+        {
+            let world = Rc::clone(&world);
+            let ragdolls = Rc::clone(&ragdolls);
+            let anims = Rc::clone(&anims);
+            engine.set(
+                "play_animation",
+                lua.create_function(move |_lua, (value, clip_table): (Value, Table)| {
+                    let handle = handle_from_value(value)?;
+                    let clip = clip_from_lua(&clip_table)?;
+                    let world = world.borrow();
+                    let ragdolls = ragdolls.borrow();
+                    anims
+                        .borrow_mut()
+                        .play(&world, &ragdolls, RagdollHandle(handle.0), clip);
+                    Ok(())
+                })?,
+            )?;
+        }
+
+        {
+            let anims = Rc::clone(&anims);
+            engine.set(
+                "stop_animation",
+                lua.create_function(move |_lua, value: Value| {
+                    let handle = handle_from_value(value)?;
+                    anims.borrow_mut().stop(RagdollHandle(handle.0));
+                    Ok(())
+                })?,
+            )?;
+        }
+
         engine.set(
             "log",
             lua.create_function(|_lua, message: String| {
@@ -296,7 +454,10 @@ mod tests {
     fn make_engine() -> (ScriptEngine, Rc<RefCell<PhysicsWorld>>, Rc<RefCell<CameraRig>>) {
         let world = Rc::new(RefCell::new(PhysicsWorld::new()));
         let camera = Rc::new(RefCell::new(CameraRig::default()));
-        let engine = ScriptEngine::new(Rc::clone(&world), Rc::clone(&camera)).unwrap();
+        let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
+        let anims = Rc::new(RefCell::new(AnimationSystem::new()));
+        let engine = ScriptEngine::new(Rc::clone(&world), Rc::clone(&camera), ragdolls, anims)
+            .unwrap();
         (engine, world, camera)
     }
 
@@ -390,5 +551,101 @@ mod tests {
         assert!(engine
             .run_str("engine.spawn_body({shape = 'cylinder'})")
             .is_err());
+    }
+
+    #[test]
+    fn script_controls_ragdoll() {
+        let world = Rc::new(RefCell::new(PhysicsWorld::new()));
+        let camera = Rc::new(RefCell::new(CameraRig::default()));
+        let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
+        let anims = Rc::new(RefCell::new(AnimationSystem::new()));
+        let engine = ScriptEngine::new(
+            Rc::clone(&world),
+            Rc::clone(&camera),
+            Rc::clone(&ragdolls),
+            Rc::clone(&anims),
+        )
+        .unwrap();
+        engine
+            .run_str(
+                r#"
+                local rd = engine.spawn_ragdoll({x = 0, y = 0, z = 0})
+                assert(engine.ragdoll_count() == 1)
+                assert(engine.body_count() == 11)
+                engine.set_ragdoll_active(rd, true)
+                "#,
+            )
+            .unwrap();
+        assert!(ragdolls
+            .borrow()
+            .get(RagdollHandle(0))
+            .unwrap()
+            .is_active());
+        for _ in 0..60 {
+            world.borrow_mut().step(1.0 / 60.0);
+        }
+        let ragdoll = ragdolls.borrow();
+        let pelvis = ragdoll
+            .get(RagdollHandle(0))
+            .unwrap()
+            .body(delira_ragdoll::BodyPart::Pelvis)
+            .unwrap();
+        let y = world.borrow().body(pelvis).position.y;
+        assert!(y < 0.0, "ragdoll did not fall: pelvis y = {y}");
+    }
+
+    #[test]
+    fn script_plays_animation_on_character() {
+        let world = Rc::new(RefCell::new(PhysicsWorld::new()));
+        world.borrow_mut().gravity = Vec3::ZERO;
+        let camera = Rc::new(RefCell::new(CameraRig::default()));
+        let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
+        let anims = Rc::new(RefCell::new(AnimationSystem::new()));
+        let engine = ScriptEngine::new(
+            Rc::clone(&world),
+            Rc::clone(&camera),
+            Rc::clone(&ragdolls),
+            Rc::clone(&anims),
+        )
+        .unwrap();
+        engine
+            .run_str(
+                r#"
+                local rd = engine.spawn_ragdoll({x = 0, y = 0, z = 0})
+                local clip = {
+                    name = "wave",
+                    duration = 2.0,
+                    tracks = {
+                        {
+                            part = "upperarm_r",
+                            keys = {
+                                { time = 0.0, rotation = engine.quat_from_euler({x = 0, y = 0, z = 0}) },
+                                { time = 1.0, rotation = engine.quat_from_euler({x = 0, y = 0, z = 1.0}) },
+                                { time = 2.0, rotation = engine.quat_from_euler({x = 0, y = 0, z = 0}) },
+                            },
+                        },
+                    },
+                }
+                engine.play_animation(rd, clip)
+                "#,
+            )
+            .unwrap();
+        let arm = ragdolls
+            .borrow()
+            .get(RagdollHandle(0))
+            .unwrap()
+            .body(BodyPart::UpperArmR)
+            .unwrap();
+        assert_eq!(world.borrow().body(arm).rotation, Quat::IDENTITY);
+        for _ in 0..30 {
+            anims
+                .borrow_mut()
+                .update(1.0 / 60.0, &mut world.borrow_mut(), &ragdolls.borrow());
+        }
+        let q = world.borrow().body(arm).rotation;
+        let angle = 2.0 * q.w.abs().min(1.0).acos();
+        assert!(angle > 0.1, "animation not applied: angle {angle}");
+        engine.run_str("engine.stop_animation(0)").unwrap();
+        assert!(!anims.borrow().is_playing(RagdollHandle(0)));
     }
 }

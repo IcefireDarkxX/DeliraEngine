@@ -3,10 +3,12 @@ use crate::collision::{generate_manifolds, Manifold};
 use crate::joint::Joint;
 use crate::solver::ContactConstraint;
 use glam::Vec3;
+use std::collections::HashSet;
 
 pub struct PhysicsWorld {
     bodies: Vec<Body>,
     joints: Vec<Joint>,
+    connected_pairs: HashSet<(usize, usize)>,
     pub gravity: Vec3,
     pub velocity_iterations: usize,
 }
@@ -22,6 +24,7 @@ impl PhysicsWorld {
         Self {
             bodies: Vec::new(),
             joints: Vec::new(),
+            connected_pairs: HashSet::new(),
             gravity: Vec3::new(0.0, -9.81, 0.0),
             velocity_iterations: 8,
         }
@@ -33,6 +36,15 @@ impl PhysicsWorld {
         handle
     }
 
+    fn register_connection(&mut self, body1: BodyHandle, body2: BodyHandle) {
+        let pair = if body1.0 < body2.0 {
+            (body1.0, body2.0)
+        } else {
+            (body2.0, body1.0)
+        };
+        self.connected_pairs.insert(pair);
+    }
+
     pub fn add_spherical_joint(
         &mut self,
         body1: BodyHandle,
@@ -42,6 +54,7 @@ impl PhysicsWorld {
     ) {
         self.joints
             .push(Joint::spherical(body1, body2, anchor1, anchor2));
+        self.register_connection(body1, body2);
     }
 
     pub fn add_fixed_joint(
@@ -53,6 +66,7 @@ impl PhysicsWorld {
     ) {
         self.joints
             .push(Joint::fixed(&self.bodies, body1, body2, anchor1, anchor2));
+        self.register_connection(body1, body2);
     }
 
     pub fn body(&self, handle: BodyHandle) -> &Body {
@@ -77,7 +91,12 @@ impl PhysicsWorld {
                 body.lin_vel += self.gravity * dt;
             }
         }
-        let manifolds = generate_manifolds(&self.bodies);
+        let mut manifolds = generate_manifolds(&self.bodies);
+        manifolds.retain(|m| {
+            let a = m.body1.0.min(m.body2.0);
+            let b = m.body1.0.max(m.body2.0);
+            !self.connected_pairs.contains(&(a, b))
+        });
         let mut constraints = build_constraints(&self.bodies, &manifolds, dt);
         for _ in 0..self.velocity_iterations {
             for c in &mut constraints {
@@ -292,6 +311,57 @@ mod tests {
         assert!(
             world.body(bbox).lin_vel.x < 5.0,
             "friction had no effect"
+        );
+    }
+
+    #[test]
+    fn set_static_toggles_body_dynamics() {
+        let mut world = PhysicsWorld::new();
+        let body = world.spawn_body(BodyParams {
+            shape: Shape::Ball { radius: 0.5 },
+            position: Vec3::new(0.0, 5.0, 0.0),
+            ..Default::default()
+        });
+        world.body_mut(body).set_static(true);
+        for _ in 0..60 {
+            world.step(DT);
+        }
+        assert!((world.body(body).position.y - 5.0).abs() < 1e-4);
+        world.body_mut(body).set_static(false);
+        for _ in 0..60 {
+            world.step(DT);
+        }
+        assert!(world.body(body).position.y < 4.0);
+    }
+
+    #[test]
+    fn joint_connected_bodies_do_not_collide() {
+        let mut world = PhysicsWorld::new();
+        world.gravity = Vec3::ZERO;
+        let a = world.spawn_body(BodyParams {
+            shape: Shape::Box {
+                half_extents: Vec3::splat(0.5),
+            },
+            position: Vec3::ZERO,
+            ..Default::default()
+        });
+        let b = world.spawn_body(BodyParams {
+            shape: Shape::Box {
+                half_extents: Vec3::splat(0.5),
+            },
+            position: Vec3::new(0.5, 0.0, 0.0),
+            ..Default::default()
+        });
+        world.add_spherical_joint(a, b, Vec3::new(0.25, 0.0, 0.0), Vec3::new(-0.25, 0.0, 0.0));
+        for _ in 0..60 {
+            world.step(DT);
+        }
+        let pa = world.body(a).position;
+        let pb = world.body(b).position;
+        assert!(pa.length() < 0.05, "body a moved: {pa:?}");
+        assert!(
+            (pb - Vec3::new(0.5, 0.0, 0.0)).length() < 0.05,
+            "body b moved: {pb:?}"
         );
     }
 }

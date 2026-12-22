@@ -1,0 +1,10 @@
+[package]
+name = "delira_anim"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+delira_physics = { path = "../delira_physics" }
+delira_ragdoll = { path = "../delira_ragdoll" }
+glam.workspace = true

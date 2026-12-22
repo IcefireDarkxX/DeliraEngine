@@ -1,0 +1,9 @@
+[package]
+name = "delira_ragdoll"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+delira_physics = { path = "../delira_physics" }
+glam.workspace = true
