@@ -6,6 +6,7 @@ Motore grafico 3D con motore fisico e scripting Lua, scritto in Rust.
 
 - **Renderer wgpu + winit**: finestra, camera orbitale, depth buffer, shader PBR (GGX) con luce direzionale, ambient, roughness e metallic per mesh
 - **Ombre**: shadow mapping direzionale con depth pass dedicato e PCF; 4 livelli di qualità regolabili da Lua: `low` (map 512, 1 tap), `medium` (1024, 3×3), `high` (2048, 5×5), `ultra` (4096, 7×7)
+- **Antialiasing MSAA**: texture multisample con resolve; 4 livelli regolabili da Lua: `off`, `msaa2`, `msaa4` (default), `msaa8`
 - **Geometria**: primitive cube e UV sphere, caricamento modelli OBJ (con normalizzazione delle normali e triangolazione dei poligoni)
 - **Fisica a corpi rigidi**: forme sphere e box, gravità, integrazione semi-implicita, solver a impulsi sequenziali con attrito e restitution, manifold SAT a 15 assi con clipping della faccia incidente; i corpi connessi da un joint non collidono tra loro
 - **Joint**: spherical (point-to-point) e fixed (vincolo lineare + angolare)
@@ -31,7 +32,7 @@ cargo test --workspace
 cargo run -p delira_app -- scripts/demo.lua
 ```
 
-Il demo crea una torre di box, palline rimbalzanti, un pendolo con joint sferico, una coppia vincolata con joint fisso e un ragdoll che saluta con un'animazione `wave` e viene attivato dopo 3 secondi collassando; la qualità delle ombre passa a `high` dopo 1 secondo e la camera orbita automaticamente. Premi **Esc** per uscire.
+Il demo crea una torre di box, palline rimbalzanti, un pendolo con joint sferico, una coppia vincolata con joint fisso e un ragdoll che saluta con un'animazione `wave`; la qualità delle ombre passa a `high` dopo 1 secondo, l'antialiasing a `msaa8` dopo 2 secondi e il ragdoll collassa dopo 3 secondi; la camera orbita automaticamente. Premi **Esc** per uscire.
 
 ## Struttura del workspace
 
@@ -65,6 +66,8 @@ Tutte le funzioni stanno nella tabella globale `engine`.
 - `engine.stop_animation(ragdoll_handle)`: ferma la clip (l'ultima posa resta)
 - `engine.set_shadow_quality("low" | "medium" | "high" | "ultra")`: cambia la qualità delle ombre (risoluzione shadow map e raggio PCF)
 - `engine.get_shadow_quality() -> string`
+- `engine.set_antialiasing("off" | "msaa2" | "msaa4" | "msaa8")`: cambia il livello di antialiasing MSAA
+- `engine.get_antialiasing() -> string`
 - `engine.set_gravity({x, y, z})`
 - `engine.get_position(handle)`, `engine.get_rotation(handle)`, `engine.get_linear_velocity(handle)`
 - `engine.set_position(handle, vec)`, `engine.set_linear_velocity(handle, vec)`, `engine.set_angular_velocity(handle, vec)`

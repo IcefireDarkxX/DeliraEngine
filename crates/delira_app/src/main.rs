@@ -1,5 +1,5 @@
 use delira_anim::AnimationSystem;
-use delira_core::{CameraRig, FixedStep, ShadowQuality};
+use delira_core::{Antialiasing, CameraRig, FixedStep, ShadowQuality};
 use delira_physics::{BodyHandle, PhysicsWorld, Shape};
 use delira_ragdoll::RagdollSystem;
 use delira_render::{Mesh, MeshHandle, Renderer};
@@ -33,6 +33,7 @@ struct App {
     ragdolls: Rc<RefCell<RagdollSystem>>,
     anims: Rc<RefCell<AnimationSystem>>,
     shadow_quality: Rc<RefCell<ShadowQuality>>,
+    antialiasing: Rc<RefCell<Antialiasing>>,
     script: Option<ScriptEngine>,
     body_meshes: HashMap<BodyHandle, MeshHandle>,
     sphere_mesh: Mesh,
@@ -51,6 +52,7 @@ impl App {
             ragdolls: Rc::new(RefCell::new(RagdollSystem::new())),
             anims: Rc::new(RefCell::new(AnimationSystem::new())),
             shadow_quality: Rc::new(RefCell::new(ShadowQuality::default())),
+            antialiasing: Rc::new(RefCell::new(Antialiasing::default())),
             script: None,
             body_meshes: HashMap::new(),
             sphere_mesh: Mesh::uv_sphere(1.0, 32, 16),
@@ -122,9 +124,13 @@ impl App {
                 .update(dt, &mut world, &ragdolls);
         }
         let quality = *self.shadow_quality.borrow();
+        let aa = *self.antialiasing.borrow();
         if let Some(renderer) = self.renderer.as_mut() {
             if renderer.shadow_quality() != quality {
                 renderer.set_shadow_quality(quality);
+            }
+            if renderer.antialiasing() != aa {
+                renderer.set_antialiasing(aa);
             }
         }
         self.sync_meshes();
@@ -172,6 +178,7 @@ impl ApplicationHandler for App {
             Rc::clone(&self.ragdolls),
             Rc::clone(&self.anims),
             Rc::clone(&self.shadow_quality),
+            Rc::clone(&self.antialiasing),
         ) {
             Ok(script) => script,
             Err(error) => {

@@ -1,5 +1,5 @@
 use delira_anim::{AnimationClip, AnimationSystem, PositionKey, RotationKey};
-use delira_core::{CameraRig, ShadowQuality};
+use delira_core::{Antialiasing, CameraRig, ShadowQuality};
 use delira_physics::{BodyHandle, BodyParams, PhysicsWorld, Shape};
 use delira_ragdoll::{BodyPart, RagdollHandle, RagdollSystem};
 use glam::{EulerRot, Quat, Vec3};
@@ -134,6 +134,7 @@ impl ScriptEngine {
         ragdolls: Rc<RefCell<RagdollSystem>>,
         anims: Rc<RefCell<AnimationSystem>>,
         shadow: Rc<RefCell<ShadowQuality>>,
+        aa: Rc<RefCell<Antialiasing>>,
     ) -> mlua::Result<Self> {
         let lua = Lua::new();
         let engine = lua.create_table()?;
@@ -440,6 +441,30 @@ impl ScriptEngine {
             )?;
         }
 
+        {
+            let aa = Rc::clone(&aa);
+            engine.set(
+                "set_antialiasing",
+                lua.create_function(move |_lua, name: String| {
+                    let quality = Antialiasing::from_name(&name).ok_or_else(|| {
+                        mlua::Error::external(format!(
+                            "unknown antialiasing '{name}', expected off, msaa2, msaa4 or msaa8"
+                        ))
+                    })?;
+                    *aa.borrow_mut() = quality;
+                    Ok(())
+                })?,
+            )?;
+        }
+
+        {
+            let aa = Rc::clone(&aa);
+            engine.set(
+                "get_antialiasing",
+                lua.create_function(move |_lua, ()| Ok(aa.borrow().name()))?,
+            )?;
+        }
+
         engine.set(
             "log",
             lua.create_function(|_lua, message: String| {
@@ -482,8 +507,16 @@ mod tests {
         let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
         let anims = Rc::new(RefCell::new(AnimationSystem::new()));
         let shadow = Rc::new(RefCell::new(ShadowQuality::default()));
-        let engine = ScriptEngine::new(Rc::clone(&world), Rc::clone(&camera), ragdolls, anims, shadow)
-            .unwrap();
+        let aa = Rc::new(RefCell::new(Antialiasing::default()));
+        let engine = ScriptEngine::new(
+            Rc::clone(&world),
+            Rc::clone(&camera),
+            ragdolls,
+            anims,
+            shadow,
+            aa,
+        )
+        .unwrap();
         (engine, world, camera)
     }
 
@@ -586,12 +619,14 @@ mod tests {
         let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
         let anims = Rc::new(RefCell::new(AnimationSystem::new()));
         let shadow = Rc::new(RefCell::new(ShadowQuality::default()));
+        let aa = Rc::new(RefCell::new(Antialiasing::default()));
         let engine = ScriptEngine::new(
             Rc::clone(&world),
             Rc::clone(&camera),
             Rc::clone(&ragdolls),
             Rc::clone(&anims),
             Rc::clone(&shadow),
+            Rc::clone(&aa),
         )
         .unwrap();
         engine
@@ -630,12 +665,14 @@ mod tests {
         let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
         let anims = Rc::new(RefCell::new(AnimationSystem::new()));
         let shadow = Rc::new(RefCell::new(ShadowQuality::default()));
+        let aa = Rc::new(RefCell::new(Antialiasing::default()));
         let engine = ScriptEngine::new(
             Rc::clone(&world),
             Rc::clone(&camera),
             Rc::clone(&ragdolls),
             Rc::clone(&anims),
             Rc::clone(&shadow),
+            Rc::clone(&aa),
         )
         .unwrap();
         engine
@@ -686,12 +723,14 @@ mod tests {
         let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
         let anims = Rc::new(RefCell::new(AnimationSystem::new()));
         let shadow = Rc::new(RefCell::new(ShadowQuality::default()));
+        let aa = Rc::new(RefCell::new(Antialiasing::default()));
         let engine = ScriptEngine::new(
             Rc::clone(&world),
             Rc::clone(&camera),
             Rc::clone(&ragdolls),
             Rc::clone(&anims),
             Rc::clone(&shadow),
+            Rc::clone(&aa),
         )
         .unwrap();
         assert_eq!(*shadow.borrow(), ShadowQuality::Medium);
@@ -707,5 +746,37 @@ mod tests {
             .unwrap();
         assert_eq!(*shadow.borrow(), ShadowQuality::Low);
         assert!(engine.run_str("engine.set_shadow_quality('nightmare')").is_err());
+    }
+
+    #[test]
+    fn script_controls_antialiasing() {
+        let world = Rc::new(RefCell::new(PhysicsWorld::new()));
+        let camera = Rc::new(RefCell::new(CameraRig::default()));
+        let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
+        let anims = Rc::new(RefCell::new(AnimationSystem::new()));
+        let shadow = Rc::new(RefCell::new(ShadowQuality::default()));
+        let aa = Rc::new(RefCell::new(Antialiasing::default()));
+        let engine = ScriptEngine::new(
+            Rc::clone(&world),
+            Rc::clone(&camera),
+            Rc::clone(&ragdolls),
+            Rc::clone(&anims),
+            Rc::clone(&shadow),
+            Rc::clone(&aa),
+        )
+        .unwrap();
+        assert_eq!(*aa.borrow(), Antialiasing::Msaa4);
+        engine
+            .run_str(
+                r#"
+                engine.set_antialiasing("msaa8")
+                assert(engine.get_antialiasing() == "msaa8")
+                engine.set_antialiasing("off")
+                assert(engine.get_antialiasing() == "off")
+                "#,
+            )
+            .unwrap();
+        assert_eq!(*aa.borrow(), Antialiasing::Off);
+        assert!(engine.run_str("engine.set_antialiasing('fxaa')").is_err());
     }
 }

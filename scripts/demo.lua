@@ -1,6 +1,7 @@
 time = 0
 last_log = 0
 quality_set = false
+aa_set = false
 
 engine.log("DeliraEngine demo start")
 engine.set_gravity({x = 0, y = -9.81, z = 0})
@@ -113,6 +114,11 @@ function tick(dt)
         quality_set = true
         engine.set_shadow_quality("high")
         engine.log("shadow quality: high")
+    end
+    if not aa_set and time > 2 then
+        aa_set = true
+        engine.set_antialiasing("msaa8")
+        engine.log("antialiasing: msaa8")
     end
     if not ragdoll_active and time > 3 then
         ragdoll_active = true

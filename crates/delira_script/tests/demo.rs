@@ -1,5 +1,5 @@
 use delira_anim::AnimationSystem;
-use delira_core::{CameraRig, ShadowQuality};
+use delira_core::{Antialiasing, CameraRig, ShadowQuality};
 use delira_physics::PhysicsWorld;
 use delira_ragdoll::{BodyPart, RagdollHandle, RagdollSystem};
 use delira_script::ScriptEngine;
@@ -13,12 +13,14 @@ fn demo_script_runs_and_simulates() {
     let ragdolls = Rc::new(RefCell::new(RagdollSystem::new()));
     let anims = Rc::new(RefCell::new(AnimationSystem::new()));
     let shadow = Rc::new(RefCell::new(ShadowQuality::default()));
+    let aa = Rc::new(RefCell::new(Antialiasing::default()));
     let engine = ScriptEngine::new(
         Rc::clone(&world),
         Rc::clone(&camera),
         Rc::clone(&ragdolls),
         Rc::clone(&anims),
         Rc::clone(&shadow),
+        Rc::clone(&aa),
     )
     .unwrap();
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/demo.lua");
@@ -45,6 +47,7 @@ fn demo_script_runs_and_simulates() {
     }
     assert!(camera.borrow().yaw > 0.8);
     assert_eq!(*shadow.borrow(), ShadowQuality::High);
+    assert_eq!(*aa.borrow(), Antialiasing::Msaa8);
     for body in world.borrow().bodies() {
         assert!(
             body.position.y > -5.0,

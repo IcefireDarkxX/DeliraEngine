@@ -1,6 +1,6 @@
 use crate::mesh::{Mesh, Vertex};
 use delira_core::camera::OPENGL_TO_WGPU_MATRIX;
-use delira_core::{CameraRig, ShadowQuality};
+use delira_core::{Antialiasing, CameraRig, ShadowQuality};
 use glam::{Mat4, Vec3, Vec4};
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
@@ -58,8 +58,13 @@ pub struct Renderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
+    shader: wgpu::ShaderModule,
+    camera_layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
+    depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
+    msaa_color: Option<(wgpu::Texture, wgpu::TextureView)>,
+    aa: Antialiasing,
     camera_buffer: wgpu::Buffer,
     camera_bind_group: wgpu::BindGroup,
     draw_layout: wgpu::BindGroupLayout,
@@ -254,26 +259,80 @@ impl Renderer {
             cache: None,
         });
 
+        let aa = Antialiasing::default();
+        let samples = aa.samples();
+        let pipeline = Self::build_main_pipeline(
+            &device,
+            &shader,
+            &camera_layout,
+            &draw_layout,
+            &shadow_layout,
+            config.format,
+            samples,
+        );
+        let (depth_texture, depth_view) =
+            Self::create_depth_texture(&device, config.width, config.height, samples);
+        let msaa_color = Self::create_msaa_color(&device, &config, samples);
+
+        Ok(Self {
+            window,
+            surface,
+            device,
+            queue,
+            config,
+            shader,
+            camera_layout,
+            pipeline,
+            depth_texture,
+            depth_view,
+            msaa_color,
+            aa,
+            camera_buffer,
+            camera_bind_group,
+            draw_layout,
+            shadow_layout,
+            shadow_pipeline,
+            shadow_texture,
+            shadow_view,
+            shadow_sampler,
+            shadow_bind_group,
+            shadow_quality,
+            meshes: Vec::new(),
+            light_dir: Vec3::new(0.5, 1.0, 0.3).normalize(),
+            light_color: Vec3::splat(1.0),
+            ambient: 0.15,
+        })
+    }
+
+    fn build_main_pipeline(
+        device: &wgpu::Device,
+        shader: &wgpu::ShaderModule,
+        camera_layout: &wgpu::BindGroupLayout,
+        draw_layout: &wgpu::BindGroupLayout,
+        shadow_layout: &wgpu::BindGroupLayout,
+        format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> wgpu::RenderPipeline {
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("delira-pipeline-layout"),
-            bind_group_layouts: &[&camera_layout, &draw_layout, &shadow_layout],
+            bind_group_layouts: &[camera_layout, draw_layout, shadow_layout],
             push_constant_ranges: &[],
         });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("delira-pbr-pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
+                module: shader,
                 entry_point: Some("vs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &[Vertex::layout()],
             },
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
+                module: shader,
                 entry_point: Some("fs_main"),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: config.format,
+                    format,
                     blend: Some(wgpu::BlendState::ALPHA_BLENDING),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -295,42 +354,21 @@ impl Renderer {
                 bias: wgpu::DepthBiasState::default(),
             }),
             multisample: wgpu::MultisampleState {
-                count: 1,
+                count: samples,
                 mask: !0,
                 alpha_to_coverage_enabled: false,
             },
             multiview: None,
             cache: None,
-        });
-
-        let depth_view = Self::create_depth_view(&device, config.width, config.height);
-
-        Ok(Self {
-            window,
-            surface,
-            device,
-            queue,
-            config,
-            pipeline,
-            depth_view,
-            camera_buffer,
-            camera_bind_group,
-            draw_layout,
-            shadow_layout,
-            shadow_pipeline,
-            shadow_texture,
-            shadow_view,
-            shadow_sampler,
-            shadow_bind_group,
-            shadow_quality,
-            meshes: Vec::new(),
-            light_dir: Vec3::new(0.5, 1.0, 0.3).normalize(),
-            light_color: Vec3::splat(1.0),
-            ambient: 0.15,
         })
     }
 
-    fn create_depth_view(device: &wgpu::Device, width: u32, height: u32) -> wgpu::TextureView {
+    fn create_depth_texture(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        samples: u32,
+    ) -> (wgpu::Texture, wgpu::TextureView) {
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("depth-texture"),
             size: wgpu::Extent3d {
@@ -339,13 +377,40 @@ impl Renderer {
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count: samples,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
-        texture.create_view(&wgpu::TextureViewDescriptor::default())
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        (texture, view)
+    }
+
+    fn create_msaa_color(
+        device: &wgpu::Device,
+        config: &wgpu::SurfaceConfiguration,
+        samples: u32,
+    ) -> Option<(wgpu::Texture, wgpu::TextureView)> {
+        if samples <= 1 {
+            return None;
+        }
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("msaa-color"),
+            size: wgpu::Extent3d {
+                width: config.width,
+                height: config.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: wgpu::TextureDimension::D2,
+            format: config.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        Some((texture, view))
     }
 
     fn create_shadow_texture(
@@ -444,6 +509,35 @@ impl Renderer {
         );
     }
 
+    pub fn antialiasing(&self) -> Antialiasing {
+        self.aa
+    }
+
+    pub fn set_antialiasing(&mut self, aa: Antialiasing) {
+        if aa == self.aa {
+            return;
+        }
+        self.aa = aa;
+        self.pipeline = Self::build_main_pipeline(
+            &self.device,
+            &self.shader,
+            &self.camera_layout,
+            &self.draw_layout,
+            &self.shadow_layout,
+            self.config.format,
+            aa.samples(),
+        );
+        self.msaa_color = Self::create_msaa_color(&self.device, &self.config, aa.samples());
+        let (texture, view) = Self::create_depth_texture(
+            &self.device,
+            self.config.width,
+            self.config.height,
+            aa.samples(),
+        );
+        self.depth_texture = texture;
+        self.depth_view = view;
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         if width == 0 || height == 0 {
             return;
@@ -451,7 +545,11 @@ impl Renderer {
         self.config.width = width;
         self.config.height = height;
         self.surface.configure(&self.device, &self.config);
-        self.depth_view = Self::create_depth_view(&self.device, width, height);
+        self.msaa_color = Self::create_msaa_color(&self.device, &self.config, self.aa.samples());
+        let (texture, view) =
+            Self::create_depth_texture(&self.device, width, height, self.aa.samples());
+        self.depth_texture = texture;
+        self.depth_view = view;
     }
 
     pub fn add_mesh(&mut self, mesh: &Mesh, color: Vec4) -> MeshHandle {
@@ -572,21 +670,33 @@ impl Renderer {
             }
         }
         {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("delira-render-pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            let clear_color = wgpu::Color {
+                r: 0.05,
+                g: 0.06,
+                b: 0.09,
+                a: 1.0,
+            };
+            let color_attachment = match &self.msaa_color {
+                Some((_, msaa_view)) => wgpu::RenderPassColorAttachment {
+                    view: msaa_view,
+                    resolve_target: Some(&view),
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(clear_color),
+                        store: wgpu::StoreOp::Store,
+                    },
+                },
+                None => wgpu::RenderPassColorAttachment {
                     view: &view,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.05,
-                            g: 0.06,
-                            b: 0.09,
-                            a: 1.0,
-                        }),
+                        load: wgpu::LoadOp::Clear(clear_color),
                         store: wgpu::StoreOp::Store,
                     },
-                })],
+                },
+            };
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("delira-render-pass"),
+                color_attachments: &[Some(color_attachment)],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth_view,
                     depth_ops: Some(wgpu::Operations {
