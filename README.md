@@ -7,6 +7,7 @@ Motore grafico 3D con motore fisico e scripting Lua, scritto in Rust.
 - **Renderer wgpu + winit**: finestra, camera orbitale, depth buffer, shader PBR (GGX) con luce direzionale, ambient, roughness e metallic per mesh
 - **Ombre**: shadow mapping direzionale con depth pass dedicato e PCF; 4 livelli di qualità regolabili da Lua: `low` (map 512, 1 tap), `medium` (1024, 3×3), `high` (2048, 5×5), `ultra` (4096, 7×7)
 - **Antialiasing MSAA**: texture multisample con resolve; 4 livelli regolabili da Lua: `off`, `msaa2`, `msaa4` (default), `msaa8`
+- **Editor grafico egui**: pannello integrato nel motore per selezionare i corpi, modificare posizione e stato statico/dinamico, spawn di box/sfere e cambio delle impostazioni di rendering a runtime
 - **Geometria**: primitive cube e UV sphere, caricamento modelli OBJ (con normalizzazione delle normali e triangolazione dei poligoni)
 - **Fisica a corpi rigidi**: forme sphere e box, gravità, integrazione semi-implicita, solver a impulsi sequenziali con attrito e restitution, manifold SAT a 15 assi con clipping della faccia incidente; i corpi connessi da un joint non collidono tra loro
 - **Joint**: spherical (point-to-point) e fixed (vincolo lineare + angolare)
@@ -34,6 +35,8 @@ cargo run -p delira_app -- scripts/demo.lua
 
 Il demo crea una torre di box, palline rimbalzanti, un pendolo con joint sferico, una coppia vincolata con joint fisso e un ragdoll che saluta con un'animazione `wave`; la qualità delle ombre passa a `high` dopo 1 secondo, l'antialiasing a `msaa8` dopo 2 secondi e il ragdoll collassa dopo 3 secondi; la camera orbita automaticamente. Premi **Esc** per uscire.
 
+L'applicativo apre anche un **editor grafico egui** a sinistra: seleziona un corpo dalla scena per spostarlo o cambiarne lo stato statico/dinamico, usa **Spawn corpo** per aggiungerne e **Rendering** per cambiare ombre e antialiasing mentre il gioco è in esecuzione.
+
 ## Struttura del workspace
 
 | Crate | Responsibility |
@@ -43,6 +46,7 @@ Il demo crea una torre di box, palline rimbalzanti, un pendolo con joint sferico
 | `delira_physics` | Corpi rigidi, collisioni, solver, joint |
 | `delira_ragdoll` | Componente ragdoll: scheletro humanoid e RagdollSystem |
 | `delira_anim` | Clip di animazione, campionamento e animatore forward kinematics |
+| `delira_editor` | Editor egui per scena, spawn, trasformazioni e impostazioni di rendering |
 | `delira_script` | Binding Lua per le API del motore |
 | `delira_app` | Binary `delira` che integra tutti i moduli |
 

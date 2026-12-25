@@ -1,5 +1,6 @@
 use delira_anim::AnimationSystem;
 use delira_core::{Antialiasing, CameraRig, FixedStep, ShadowQuality};
+use delira_editor::Editor;
 use delira_physics::{BodyHandle, PhysicsWorld, Shape};
 use delira_ragdoll::RagdollSystem;
 use delira_render::{Mesh, MeshHandle, Renderer};
@@ -34,6 +35,7 @@ struct App {
     anims: Rc<RefCell<AnimationSystem>>,
     shadow_quality: Rc<RefCell<ShadowQuality>>,
     antialiasing: Rc<RefCell<Antialiasing>>,
+    editor: Editor,
     script: Option<ScriptEngine>,
     body_meshes: HashMap<BodyHandle, MeshHandle>,
     sphere_mesh: Mesh,
@@ -53,6 +55,7 @@ impl App {
             anims: Rc::new(RefCell::new(AnimationSystem::new())),
             shadow_quality: Rc::new(RefCell::new(ShadowQuality::default())),
             antialiasing: Rc::new(RefCell::new(Antialiasing::default())),
+            editor: Editor::new(),
             script: None,
             body_meshes: HashMap::new(),
             sphere_mesh: Mesh::uv_sphere(1.0, 32, 16),
@@ -123,6 +126,14 @@ impl App {
                 .borrow_mut()
                 .update(dt, &mut world, &ragdolls);
         }
+        let window = self.renderer.as_ref().map(|renderer| Arc::clone(renderer.window()));
+        if let Some(window) = window {
+            let mut world = self.world.borrow_mut();
+            let mut shadow = self.shadow_quality.borrow_mut();
+            let mut aa = self.antialiasing.borrow_mut();
+            self.editor
+                .run_ui(&window, &mut world, &mut shadow, &mut aa);
+        }
         let quality = *self.shadow_quality.borrow();
         let aa = *self.antialiasing.borrow();
         if let Some(renderer) = self.renderer.as_mut() {
@@ -134,11 +145,21 @@ impl App {
             }
         }
         self.sync_meshes();
+        let editor = &mut self.editor;
         let Some(renderer) = self.renderer.as_mut() else {
             return;
         };
         let camera = *self.camera.borrow();
-        if let Err(error) = renderer.render(&camera) {
+        let result = if editor.is_gpu_initialized() {
+            let size = renderer.size();
+            let (width, height) = size;
+            renderer.render_with_overlay(&camera, |device, queue, encoder, view| {
+                editor.render_overlay(device, queue, encoder, view, [width, height])
+            })
+        } else {
+            renderer.render(&camera)
+        };
+        if let Err(error) = result {
             log::error!("render error: {error}");
             event_loop.exit();
             return;
@@ -172,6 +193,8 @@ impl ApplicationHandler for App {
                 return;
             }
         };
+        self.editor
+            .init_gpu(renderer.device(), renderer.format(), renderer.window().as_ref());
         let script = match ScriptEngine::new(
             Rc::clone(&self.world),
             Rc::clone(&self.camera),
@@ -204,6 +227,18 @@ impl ApplicationHandler for App {
         _window_id: WindowId,
         event: WindowEvent,
     ) {
+        let window = self.renderer.as_ref().map(|renderer| Arc::clone(renderer.window()));
+        let editor_consumed = match window {
+            Some(window) => self.editor.on_window_event(window.as_ref(), &event),
+            None => false,
+        };
+        let always_handle = matches!(
+            &event,
+            WindowEvent::CloseRequested | WindowEvent::Resized(_) | WindowEvent::RedrawRequested
+        );
+        if editor_consumed && !always_handle {
+            return;
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {

@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 delira_anim = { path = "../delira_anim" }
 delira_core = { path = "../delira_core" }
+delira_editor = { path = "../delira_editor" }
 delira_render = { path = "../delira_render" }
 delira_physics = { path = "../delira_physics" }
 delira_script = { path = "../delira_script" }

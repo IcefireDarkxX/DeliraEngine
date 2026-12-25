@@ -475,6 +475,14 @@ impl Renderer {
         &self.window
     }
 
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn format(&self) -> wgpu::TextureFormat {
+        self.config.format
+    }
+
     pub fn size(&self) -> (u32, u32) {
         (self.config.width, self.config.height)
     }
@@ -615,6 +623,30 @@ impl Renderer {
     }
 
     pub fn render(&mut self, camera: &CameraRig) -> Result<(), RenderError> {
+        self.render_inner(camera, &mut |_, _, _, _| Vec::new())
+    }
+
+    pub fn render_with_overlay<F>(&mut self, camera: &CameraRig, mut overlay: F) -> Result<(), RenderError>
+    where
+        F: FnMut(
+            &wgpu::Device,
+            &wgpu::Queue,
+            &mut wgpu::CommandEncoder,
+            &wgpu::TextureView,
+        ) -> Vec<wgpu::CommandBuffer>,
+    {
+        self.render_inner(camera, &mut overlay)
+    }
+
+    fn render_inner<F>(&mut self, camera: &CameraRig, overlay: &mut F) -> Result<(), RenderError>
+    where
+        F: FnMut(
+            &wgpu::Device,
+            &wgpu::Queue,
+            &mut wgpu::CommandEncoder,
+            &wgpu::TextureView,
+        ) -> Vec<wgpu::CommandBuffer>,
+    {
         let aspect = self.config.width as f32 / self.config.height as f32;
         let eye = camera.eye();
         let uniform = CameraUniform {
@@ -718,7 +750,10 @@ impl Renderer {
                 pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             }
         }
-        self.queue.submit(std::iter::once(encoder.finish()));
+        let callback_buffers = overlay(&self.device, &self.queue, &mut encoder, &view);
+        let encoded = encoder.finish();
+        self.queue
+            .submit(callback_buffers.into_iter().chain(std::iter::once(encoded)));
         frame.present();
         Ok(())
     }

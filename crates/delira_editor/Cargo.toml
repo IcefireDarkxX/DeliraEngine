@@ -1,0 +1,14 @@
+[package]
+name = "delira_editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+delira_core = { path = "../delira_core" }
+delira_physics = { path = "../delira_physics" }
+egui = "0.30"
+egui-wgpu = "0.30"
+egui-winit = "0.30"
+wgpu.workspace = true
+winit.workspace = true
